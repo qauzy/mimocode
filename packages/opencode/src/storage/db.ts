@@ -1,14 +1,14 @@
-import { type SQLiteBunDatabase } from "drizzle-orm/bun-sqlite"
-import { migrate } from "drizzle-orm/bun-sqlite/migrator"
-import { type SQLiteTransaction } from "drizzle-orm/sqlite-core"
+import { type SQLiteTransaction, type BaseSQLiteDatabase } from "drizzle-orm/sqlite-core"
 export * from "drizzle-orm"
 import { LocalContext } from "../util"
+import { migrate } from "#db-migrator"
 import { lazy } from "../util/lazy"
 import { Global } from "../global"
 import { Log } from "../util"
 import { NamedError } from "@mimo-ai/shared/util/error"
 import z from "zod"
 import path from "path"
+import { fileURLToPath } from "url"
 import { readFileSync, readdirSync, existsSync } from "fs"
 import { Flag } from "../flag/flag"
 import { InstallationChannel } from "../installation/version"
@@ -44,7 +44,7 @@ export const Path = iife(() => {
 
 export type Transaction = SQLiteTransaction<"sync", void>
 
-type Client = SQLiteBunDatabase
+type Client = BaseSQLiteDatabase<"sync", void>
 
 type Journal = { sql: string; timestamp: number; name: string }[]
 
@@ -97,7 +97,7 @@ export const Client = lazy(() => {
   const entries =
     typeof OPENCODE_MIGRATIONS !== "undefined"
       ? OPENCODE_MIGRATIONS
-      : migrations(path.join(import.meta.dirname, "../../migration"))
+      : migrations(fileURLToPath(new URL("../../migration", import.meta.url)))
   if (entries.length > 0) {
     log.info("applying migrations", {
       count: entries.length,

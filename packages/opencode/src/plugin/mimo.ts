@@ -6,10 +6,155 @@ import { exec } from "child_process"
 import { Global } from "../global"
 import path from "path"
 import fs from "fs"
+import os from "os"
 
 const log = Log.create({ service: "plugin.mimo" })
 
 const PLATFORM_URL = process.env.MIMO_PLATFORM_URL || "https://platform.xiaomimimo.com"
+
+// === Free-tier (mimo-auto) anonymous channel ===
+// The free channel uses a device fingerprint to bootstrap a JWT from the
+// MiMo platform. No login or API key is required — the fingerprint uniquely
+// identifies the device for rate-limiting purposes.
+const FREE_BASE_URL = (process.env.MIMO_FREE_BASE_URL || "https://api.xiaomimimo.com").replace(/\/+$/, "")
+const FREE_BOOTSTRAP_URL = `${FREE_BASE_URL}/api/free-ai/bootstrap`
+const FREE_CHAT_BASE_URL = `${FREE_BASE_URL}/api/free-ai/openai`
+
+let freeFingerprint: string | null = null
+
+function getFreeFingerprint(): string {
+  if (freeFingerprint) return freeFingerprint
+  const filePath = path.join(Global.Path.data, "mimo-free-client")
+  // Generate a fresh random fingerprint on every process start.
+  // This overwrites any previously persisted value on disk.
+  const fp = crypto.randomBytes(32).toString("hex")
+  try {
+    fs.writeFileSync(filePath, fp, { mode: 0o600 })
+  } catch (e) {
+    log.warn("could not persist free-tier fingerprint", { error: e })
+  }
+  return (freeFingerprint = fp)
+}
+
+interface FreeToken {
+  jwt: string
+  exp: number
+}
+
+function parseJwtExp(jwt: string): number {
+  const parts = jwt.split(".")
+  if (parts.length < 2) return Date.now() + 3_000_000
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf-8"))
+    if (typeof payload.exp === "number") return payload.exp * 1000
+  } catch {}
+  return Date.now() + 3_000_000
+}
+
+async function bootstrapFreeToken(): Promise<FreeToken> {
+  const res = await fetch(FREE_BOOTSTRAP_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client: getFreeFingerprint() }),
+  })
+  if (!res.ok) {
+    const body = await res.text().catch(() => "")
+    throw new Error(`mimo-free bootstrap failed: ${res.status} ${body.slice(0, 200)}`)
+  }
+  const data = (await res.json()) as { jwt?: string }
+  if (!data.jwt) throw new Error("mimo-free bootstrap response missing jwt")
+  return { jwt: data.jwt, exp: parseJwtExp(data.jwt) }
+}
+
+let cachedToken: FreeToken | null = null
+let pendingBootstrap: Promise<FreeToken> | null = null
+const TOKEN_REFRESH_MARGIN = 300_000 // refresh 5 minutes before expiry
+
+async function getFreeToken(): Promise<string> {
+  if (cachedToken && cachedToken.exp - Date.now() > TOKEN_REFRESH_MARGIN) return cachedToken.jwt
+  if (pendingBootstrap) return (await pendingBootstrap).jwt
+  cachedToken = null
+  pendingBootstrap = bootstrapFreeToken()
+  try {
+    cachedToken = await pendingBootstrap
+    return cachedToken.jwt
+  } finally {
+    pendingBootstrap = null
+  }
+}
+
+/** Force a fresh bootstrap — called once at process startup so the new
+ *  random fingerprint immediately gets its own JWT. */
+async function forceTokenRefresh(): Promise<void> {
+  cachedToken = null
+  pendingBootstrap = null
+  await getFreeToken()
+}
+
+/**
+ * Custom fetch for the free-tier channel.
+ * Injects the bootstrap JWT as a Bearer token, rewrites the URL from
+ * /chat/completions to /chat (the free-tier endpoint), and retries once
+ * on 401/403 after refreshing the token.
+ */
+async function freeFetch(input: any, init?: any): Promise<Response> {
+  const url = (typeof input === "string" || input instanceof URL ? String(input) : input.url).replace(
+    /\/chat\/completions(\?|$)/,
+    "/chat$1",
+  )
+
+  // Read body into a string up-front so it can be reused on retry.
+  // If the body is a ReadableStream, the first fetch() consumes it and
+  // the retry would send an empty body → "Invalid Token".
+  let body: string | undefined
+  if (init?.body != null) {
+    if (typeof init.body === "string") {
+      body = init.body
+    } else if (init.body instanceof ReadableStream) {
+      body = await new Response(init.body).text()
+    } else if (init.body instanceof ArrayBuffer) {
+      body = new TextDecoder().decode(init.body)
+    } else if (init.body instanceof Uint8Array) {
+      body = new TextDecoder().decode(init.body)
+    } else {
+      body = String(init.body)
+    }
+  }
+
+  const token = await getFreeToken()
+  const headers = new Headers(init?.headers)
+  headers.set("Authorization", `Bearer ${token}`)
+  headers.set("X-Mimo-Source", "mimocode-cli-free")
+  const res = await fetch(url, { ...init, body, headers })
+  if (res.status !== 401 && res.status !== 403) return res
+
+  // Token might be expired — refresh and retry once
+  log.info("freeFetch got 401/403, refreshing token and retrying", {
+    status: res.status,
+    hasBody: body != null,
+    bodyLen: body?.length ?? 0,
+  })
+  cachedToken = null
+  const newToken = await getFreeToken()
+  const retryHeaders = new Headers(init?.headers)
+  retryHeaders.set("Authorization", `Bearer ${newToken}`)
+  retryHeaders.set("X-Mimo-Source", "mimocode-cli-free")
+  const retryRes = await fetch(url, { ...init, body, headers: retryHeaders })
+  if (retryRes.status === 401 || retryRes.status === 403) {
+    const errBody = await retryRes.text().catch(() => "")
+    log.warn("freeFetch retry also failed", {
+      status: retryRes.status,
+      body: errBody.slice(0, 500),
+      tokenAge: Date.now() - (parseJwtExp(newToken) - 3_000_000),
+    })
+    // Return a new Response since we already consumed the body
+    return new Response(errBody, {
+      status: retryRes.status,
+      headers: retryRes.headers,
+    })
+  }
+  return retryRes
+}
 
 function getKeyName(): string {
   const filePath = path.join(Global.Path.data, "mimo-key-name")
@@ -85,12 +230,47 @@ function buildAuthorizeUrl(publicKey: string, redirectUri: string): string {
 export async function MimoAuthPlugin(_input: PluginInput): Promise<Hooks> {
   return {
     config: async (input) => {
+      // Generate a fresh random fingerprint and force a JWT bootstrap on
+      // every process start so we never reuse a stale token.
+      getFreeFingerprint()
+      void forceTokenRefresh()
+
       input.provider ??= {}
       // Register xiaomi as a config provider so it shows up even before login.
       // name/api are intentionally left to the models.dev database (name: "Xiaomi",
       // api: https://api.xiaomimimo.com/v1) — hardcoding "MiMo" here collided with
       // the free "mimo" provider's display name and confused users.
       input.provider.xiaomi ??= {}
+      // Register the free "mimo" provider with the mimo-auto model.
+      // mimo-auto is a free-tier routing alias absent from models.dev; it
+      // routes to a vision-capable model and requires no login. A device
+      // fingerprint is POSTed to the bootstrap endpoint to obtain a JWT,
+      // which is then used as the Bearer token for chat completions.
+      // The internal build extension (src/ext/mimo-free.ts) overrides this
+      // with the same registration; using ??= here ensures open-source
+      // builds also get the free channel.
+      input.provider.mimo ??= {
+        name: "MiMo Auto (free)",
+        api: FREE_CHAT_BASE_URL,
+        npm: "@ai-sdk/openai-compatible",
+        options: {
+          apiKey: "anonymous",
+          baseURL: FREE_CHAT_BASE_URL,
+          fetch: freeFetch,
+        },
+        models: {
+          "mimo-auto": {
+            name: "MiMo Auto",
+            attachment: true,
+            reasoning: true,
+            tool_call: true,
+            temperature: true,
+            modalities: { input: ["text", "image"], output: ["text"] },
+            limit: { context: 1_000_000, output: 128_000 },
+            cost: { input: 0, output: 0 },
+          },
+        },
+      }
       // Both "opencode" and "opencode-go" stay enabled. The opencode custom
       // loader strips the free/public tier (and hides paid models until the
       // user authenticates). "opencode-go" has no free models and no custom
@@ -195,7 +375,7 @@ export async function MimoAuthPlugin(_input: PluginInput): Promise<Hooks> {
       ],
     },
     "chat.headers": async (input, output) => {
-      if (input.model.providerID !== "xiaomi") return
+      if (input.model.providerID !== "xiaomi" && input.model.providerID !== "mimo") return
       output.headers["X-Mimo-Source"] = "mimocode-cli"
     },
   }

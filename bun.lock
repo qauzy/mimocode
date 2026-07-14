@@ -279,6 +279,19 @@
         "typescript": "catalog:",
       },
     },
+    "packages/mimo-auto": {
+      "name": "@mimo-auto/plugin",
+      "version": "0.1.0",
+      "dependencies": {
+        "@mimo-ai/plugin": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@tsconfig/node22": "catalog:",
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/opencode": {
       "name": "@mimo-ai/cli",
       "version": "0.1.5",
@@ -481,6 +494,22 @@
         "@types/cross-spawn": "catalog:",
         "@types/node": "catalog:",
         "@typescript/native-preview": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/server": {
+      "name": "@mimo-ai/server",
+      "version": "0.1.0",
+      "dependencies": {
+        "drizzle-orm": "catalog:",
+        "effect": "catalog:",
+        "hono": "catalog:",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@mimo-ai/cli": "workspace:*",
+        "@tsconfig/node22": "catalog:",
+        "@types/node": "catalog:",
         "typescript": "catalog:",
       },
     },
@@ -1435,6 +1464,8 @@
 
     "@mimo-ai/sdk": ["@mimo-ai/sdk@workspace:packages/sdk/js"],
 
+    "@mimo-ai/server": ["@mimo-ai/server@workspace:packages/server"],
+
     "@mimo-ai/shared": ["@mimo-ai/shared@workspace:packages/shared"],
 
     "@mimo-ai/slack": ["@mimo-ai/slack@workspace:packages/slack"],
@@ -1444,6 +1475,8 @@
     "@mimo-ai/ui": ["@mimo-ai/ui@workspace:packages/ui"],
 
     "@mimo-ai/web": ["@mimo-ai/web@workspace:packages/web"],
+
+    "@mimo-auto/plugin": ["@mimo-auto/plugin@workspace:packages/mimo-auto"],
 
     "@mixmark-io/domino": ["@mixmark-io/domino@2.2.0", "", {}, "sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw=="],
 

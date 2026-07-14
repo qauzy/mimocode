@@ -43,6 +43,11 @@
       "node": "./src/pty/pty.node.ts",
       "default": "./src/pty/pty.bun.ts"
     },
+    "#db-migrator": {
+      "bun": "./src/storage/db-migrator.bun.ts",
+      "node": "./src/storage/db-migrator.node.ts",
+      "default": "./src/storage/db-migrator.bun.ts"
+    },
     "#hono": {
       "bun": "./src/server/adapter.bun.ts",
       "node": "./src/server/adapter.node.ts",

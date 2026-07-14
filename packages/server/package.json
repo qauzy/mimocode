@@ -1,0 +1,42 @@
+{
+  "name": "@mimo-ai/server",
+  "version": "0.1.0",
+  "description": "Self-hosted server for MiMoCode AI coding assistant",
+  "keywords": ["mimo", "mimocode", "ai", "server", "coding-assistant"],
+  "type": "module",
+  "license": "MIT",
+  "author": "Xiaomi MiMo Team",
+  "homepage": "https://mimo.xiaomi.com/coder",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/XiaomiMiMo/MiMo-Code.git",
+    "directory": "packages/server"
+  },
+  "bugs": {
+    "url": "https://github.com/XiaomiMiMo/MiMo-Code/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "bun run script/build.ts",
+    "typecheck": "tsgo --noEmit"
+  },
+  "exports": {
+    ".": "./dist/node.js"
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@lydell/node-pty": "1.2.0-beta.10",
+    "drizzle-orm": "1.0.0-beta.19-d95b7a4",
+    "effect": "4.0.0-beta.48",
+    "hono": "4.10.7",
+    "jsonc-parser": "3.3.1",
+    "zod": "4.1.8"
+  },
+  "devDependencies": {
+    "@tsconfig/node22": "22.0.2",
+    "@types/node": "22.13.9",
+    "typescript": "5.8.2"
+  }
+}
